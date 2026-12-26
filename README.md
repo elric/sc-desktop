@@ -13,7 +13,7 @@ soundcloud.com under its own title bar. It uses about 800 MB while playing on Wi
 Electron app it replaces, and plays Go+ without Electron's Widevine signing.
 
 Started as a fork of [richardhbtz/soundcloud-rpc](https://github.com/richardhbtz/soundcloud-rpc). The Electron app's
-last release is [v2.2.0](https://github.com/elricfd/sc-desktop/releases/tag/v2.2.0), which points its users here.
+last release is [v2.2.0](https://github.com/elric/sc-desktop/releases/tag/v2.2.0), which points its users here.
 
 <img src="assets/preview/soundcloud-preview-dark.webp" alt="sc-desktop in dark mode" />
 
@@ -43,7 +43,7 @@ Each release has one file to install from per platform.
   the first time. It uses the system's WebKitGTK 4.1 and GStreamer. The tray works on KDE as is; GNOME needs an
   AppIndicator extension, and without a tray closing the window quits.
 
-Get them from the [releases](https://github.com/elricfd/sc-desktop/releases) page.
+Get them from the [releases](https://github.com/elric/sc-desktop/releases) page.
 
 ### Go+ on Linux
 

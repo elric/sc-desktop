@@ -10,7 +10,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-const FEED: &str = "https://api.github.com/repos/elricfd/sc-desktop/releases?per_page=30";
+const FEED: &str = "https://api.github.com/repos/elric/sc-desktop/releases?per_page=30";
 const TAG: &str = "rust-v";
 
 /// The downloaded update waiting for the app to quit.

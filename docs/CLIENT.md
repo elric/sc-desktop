@@ -31,7 +31,7 @@ about 1,280 MB for the Electron app, at about the same CPU.
 
 ## Installing
 
-Each [`rust-v` release](https://github.com/elricfd/sc-desktop/releases) has one file to install from per platform. The
+Each [`rust-v` release](https://github.com/elric/sc-desktop/releases) has one file to install from per platform. The
 app then keeps itself up to date.
 
 - **Windows:** run `soundcloud-rust-<version>-windows-x86_64-setup.exe`. It installs for your user, without admin

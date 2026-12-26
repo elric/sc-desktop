@@ -51,12 +51,12 @@ if ($Install) {
 if ($Publish) {
     $tag = "rust-v$version"
     # (through cmd: PowerShell 5.1 stops on gh's "release not found" on stderr)
-    cmd /c "gh release view $tag -R elricfd/sc-desktop >nul 2>&1"
+    cmd /c "gh release view $tag -R elric/sc-desktop >nul 2>&1"
     if ($LASTEXITCODE) {
-        gh release create $tag $zip $setup -R elricfd/sc-desktop --target main --latest `
+        gh release create $tag $zip $setup -R elric/sc-desktop --target main --latest `
             --title "SoundCloud $version" --notes "Windows: the -setup.exe. macOS (Apple Silicon): the .dmg. Linux: the .AppImage. Installed copies update themselves."
     } else {
-        gh release upload $tag $zip $setup -R elricfd/sc-desktop --clobber
+        gh release upload $tag $zip $setup -R elric/sc-desktop --clobber
     }
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
 }

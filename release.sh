@@ -55,10 +55,10 @@ echo "built $app, $zip and $dmg"
 
 if [[ ${1:-} == --publish ]]; then
   # release.ps1 may have made the release already with the Windows zip
-  if gh release view "rust-v$version" -R elricfd/sc-desktop >/dev/null 2>&1; then
-    gh release upload "rust-v$version" "$zip" "$dmg" -R elricfd/sc-desktop --clobber
+  if gh release view "rust-v$version" -R elric/sc-desktop >/dev/null 2>&1; then
+    gh release upload "rust-v$version" "$zip" "$dmg" -R elric/sc-desktop --clobber
   else
-    gh release create "rust-v$version" "$zip" "$dmg" -R elricfd/sc-desktop --target main \
+    gh release create "rust-v$version" "$zip" "$dmg" -R elric/sc-desktop --target main \
       --latest --title "SoundCloud $version" \
       --notes "Windows: the -setup.exe. macOS (Apple Silicon): the .dmg. Linux: the .AppImage. Installed copies update themselves."
   fi

@@ -155,7 +155,7 @@
       status.textContent = message;
       if (version) {
         const view = make('button', 'btn', 'View release');
-        view.onclick = () => post('open:https://github.com/elricfd/sc-desktop/releases/tag/rust-v' + encodeURIComponent(version));
+        view.onclick = () => post('open:https://github.com/elric/sc-desktop/releases/tag/rust-v' + encodeURIComponent(version));
         status.append(' ', view);
       }
     };
