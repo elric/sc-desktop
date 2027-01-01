@@ -26,6 +26,16 @@
   .sound__waveform canvas { width: 100%; height: 60px; display: block; cursor: pointer; }
   .lazyLoadingList__sentinel { height: 1px; }
   .playbackTimeline__progressWrapper, .volume__sliderWrapper { touch-action: none; }
+  /* Nothing may repaint while a track plays: even the clock's text, once a second, kept about 100 MB
+     in the GPU process (WebKit and Chromium). What moves is a layer moved by transform. */
+  #timeline { container-type: inline-size; }
+  #bar { width: 100%; transform: scaleX(0); transform-origin: 0 0; }
+  #bar, #handle, .pocClock b, .pocPlayed, .pocPlayed canvas { will-change: transform; }
+  .pocClock { display: inline-flex; vertical-align: top; }
+  .pocClock i { width: 1ch; height: 1lh; overflow: hidden; font-style: normal; text-align: center; }
+  .pocClock b { display: block; font-weight: inherit; white-space: pre; }
+  .sound__waveform, .waveformWrapper__waveform { position: relative; }
+  .pocPlayed { position: absolute; overflow: hidden; pointer-events: none; }
   /* SoundCloud's shuffle-on rule lives in a module our collected pages don't load. */
   .playControls__shuffle .shuffleControl.m-shuffling, .playControls__shuffle .shuffleControl.m-shuffling svg { color: #f50; color: var(--special-color); }
   /* SoundCloud's generic buttons align to the top; their player centres these
@@ -145,6 +155,14 @@
      empty middle gives way so Artist/Upload/avatar/menus stay on screen. */
   @media (max-width: 1080px) { header.header .header__inner { width: auto !important; min-width: 0; padding-right: 16px; box-sizing: border-box; } .header__middle { min-width: 0; } }
   .pocEmbed { position: fixed; top: 80px; left: 0; width: 100%; height: calc(100vh - 80px - var(--poc-player, 48px)); border: 0; display: block; }
+  /* A first launch: until SoundCloud's CSS is collected (pocBare), our header and player have none:
+     giant icons, and a player so tall that the sign-in frame had no height. Plain gray instead. */
+  body.pocBare { background: var(--header-bg); }
+  body.pocBare :is(.tab-title, .tab-path) { visibility: hidden; }
+  .pocEmbed.pocSignIn { top: 32px; height: calc(100vh - 32px); }
+  body:is(.pocBare, :has(.pocSignIn)) :is(#app > header, #playControls) { display: none; }
+  .pocSetup { position: fixed; inset: 32px 0 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px; text-align: center; color: var(--header-text); font: 14px/1.5 -apple-system, 'Segoe UI', sans-serif; }
+  .pocSetup b { font-size: 18px; }
   /* SoundCloud pins its messages column under its own, shorter header and has no player bar under it. */
   .l-messages-left { top: 80px; bottom: var(--poc-player, 48px); }
   .inbox__list { overflow-y: auto !important; height: 100%; }
@@ -268,7 +286,7 @@
   .pocTrackHero__bg::after { content: ''; position: absolute; inset: 0; background: linear-gradient(135deg, rgba(0,0,0,.24) 0%, rgba(0,0,0,.44) 100%); }
   .pocTrackHero__left { position: relative; z-index: 1; display: flex; flex-direction: column; justify-content: space-between; min-width: 0; }
   .pocTrackHero__head { display: flex; align-items: flex-start; gap: 16px; }
-  .pocTrackHero__play { flex: none; width: 60px; height: 60px; border-radius: 50%; border: 0; background: rgba(255,255,255,.18); color: #fff; display: flex; align-items: center; justify-content: center; cursor: pointer; backdrop-filter: blur(8px); transition: background .15s, transform .1s; padding: 0; }
+  .pocTrackHero__play { flex: none; width: 60px; height: 60px; border-radius: 50%; border: 0; background: rgba(255,255,255,.18); color: #fff; display: flex; align-items: center; justify-content: center; cursor: pointer; transition: background .15s, transform .1s; padding: 0; }
   .pocTrackHero__play:hover { background: rgba(255,255,255,.28); }
   .pocTrackHero__play:active { transform: scale(.96); }
   .pocTrackHero__play svg { width: 26px; height: 26px; display: block; fill: currentColor; }
@@ -291,7 +309,7 @@
   .pocTrackHero__pop button { border: 0; background: none; color: rgba(255,255,255,.72); font: 600 11px/1 inherit; cursor: pointer; padding: 0 0 0 8px; }
   .pocTrackHero__pop button:hover { color: #fff; }
   .pocTrackHero__actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .pocTrackPill, .pocTrackCircle { height: 36px; border-radius: 999px; border: 0; background: rgba(255,255,255,.15); color: #fff; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; backdrop-filter: blur(6px); transition: background .15s; }
+  .pocTrackPill, .pocTrackCircle { height: 36px; border-radius: 999px; border: 0; background: rgba(255,255,255,.15); color: #fff; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; transition: background .15s; }
   .pocTrackPill { padding: 0 14px; gap: 7px; font-size: 13px; font-weight: 600; }
   .pocTrackCircle { width: 36px; padding: 0; flex: none; }
   .pocTrackPill:hover, .pocTrackCircle:hover { background: rgba(255,255,255,.24); }
@@ -386,7 +404,7 @@
   }
 </style>
 </head>
-<body class="theme-dark">
+<body class="theme-dark pocBare">
 <!-- Title bar: the Electron app's header (src/header/header.html) layout. -->
 <div class="pocTitlebar" id="titlebar">
   <div class="header-side">
@@ -544,8 +562,8 @@
               <div class="playbackTimeline__timePassed sc-text-primary sc-text-h5"><span aria-hidden="true" id="passed">0:00</span></div>
               <div class="playbackTimeline__progressWrapper sc-mx-1x" id="timeline" role="progressbar">
                 <div class="playbackTimeline__progressBackground"></div>
-                <div class="playbackTimeline__progressBar" id="bar" style="min-width: 0px; width: 0%;"></div>
-                <div class="playbackTimeline__progressHandle sc-ir" id="handle" style="left: 0%;"></div>
+                <div class="playbackTimeline__progressBar" id="bar"></div>
+                <div class="playbackTimeline__progressHandle sc-ir" id="handle"></div>
               </div>
               <div class="playbackTimeline__duration sc-text-primary sc-text-h5"><span aria-hidden="true" id="dur">0:00</span></div>
             </div>
@@ -716,6 +734,7 @@
   const TILE_PAUSE = '<svg class="ic" viewBox="0 0 24 24"><path d="M7 5h4v14H7zm6 0h4v14h-4z"/></svg>';
   const MUTED = '<svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M2 6h3l4-3v10l-4-3H2zm9.3-.7L13 7l1.7-1.7.7.7L13.7 7.7l1.7 1.7-.7.7L13 8.4l-1.7 1.7-.7-.7 1.7-1.7-1.7-1.7z"/></svg>';
   const ICONS = window.__scIcons || {};
+  if (ICONS.play) document.body.classList.remove('pocBare');
   const icon = k => ICONS[k] || FALLBACK[k] || '';
   const paintIcons = () => document.querySelectorAll('[data-icon]').forEach(el => { el.innerHTML = icon(el.dataset.icon); });
   paintIcons();
@@ -765,10 +784,107 @@
     if (res.followSecret) store.set('followSecret', followSecret = res.followSecret);
   }
 
-  // SoundCloud injects most component CSS and all its icons from JS. When our
-  // cached copy is missing or from an older SoundCloud build, load their own
-  // pages in a hidden same-origin frame, collect both, and hand them to Rust
-  // to cache. Only the first launch after a SoundCloud update pays for this.
+  // SoundCloud injects most component CSS and all its icons from JS. Its
+  // bundles (webpack chunks) only register modules when loaded, so a worker
+  // loads them all, runs just the CSS and icon modules, and takes its memory
+  // with it: about a second, and no account needed.
+  const ICON_NAMES = { // icon: SoundCloud's component, then the class its pages give it
+    logoIcon: 'SoundCloudLogo', logoWordmark: 'SoundCloudLogoWordmark', search: 'Search',
+    prev: 'PlaybackPrevious', next: 'PlaybackNext', play: 'Play', shuffle: 'Shuffle shuffleControl', repeat: 'Repeat playControls__repeatIcon', volume: 'Volume',
+    like: 'Like', follow: 'Following', queue: 'PlayQueue', queueHide: 'Close', tilePlay: 'PlaybackPlay', soundPlay: 'PlaybackPlay',
+    soundLike: 'Like', repost: 'Repost', copylink: 'Copy', plays: 'Play', comments: 'Comment', reposted: 'Repost',
+    followers: 'User', verified: 'VerifiedBadge', more: 'Ellipsis', share: 'Share', sounds: 'Track', likes: 'Like', reposts: 'Repost', shortcutBadge: 'ArtistShortcutsBadge artistShortcutTile__badge',
+    queueAdd: 'AddToNextUp', addtoset: 'AddToPlaylist', station: 'Station', close: 'Close',
+    chevron: 'ChevronDown', bell: 'Notification', envelope: 'MessageLogo', headerMore: 'Ellipsis', selectChevron: 'ChevronDown sc-pl-1x',
+    pmProfile: 'User profileMenu__icon', pmLikes: 'Like profileMenu__icon', pmSets: 'Playlist profileMenu__icon', pmStations: 'Station profileMenu__icon',
+    pmFollowing: 'Following profileMenu__icon', pmPeople: 'Follow profileMenu__icon', pmBenefits: 'Offers profileMenu__icon',
+    pmTracks: 'Track profileMenu__icon', pmInsights: 'Insights profileMenu__icon', pmDistribute: 'Distribute profileMenu__icon',
+    profStation: 'Station', edit: 'Edit', message: 'MessageLogo',
+    net_instagram: 'InstagramLogo', net_twitter: 'TwitterLogo', net_x: 'TwitterLogo', net_youtube: 'YoutubeLogo', net_facebook: 'FacebookLogo',
+    net_spotify: 'SpotifyLogo', net_bandcamp: 'BandcampLogo', net_personal: 'WebsiteLogo',
+  };
+  // The worker's whole source: it can't see anything else in this file.
+  function collector() {
+    self.window = self;
+    const text = async url => { const r = await fetch(url); if (!r.ok) throw new Error(url + ' ' + r.status); return r.text(); };
+    async function run({ scripts, names }) {
+      const entry = await Promise.all(scripts.map(text));
+      // their loader's list of the chunks other pages load: {3:"12dfb9bf",…}
+      const map = entry.map(s => s.match(/"assets\/"\+\w+\+"-"\+\{([^}]*)\}/)?.[1]).find(Boolean) || '';
+      const base = scripts[0].replace(/[^/]*$/, '');
+      const lazy = [...map.matchAll(/(\d+):"(\w+)"/g)].map(m => `${base}${m[1]}-${m[2]}.js`).filter(u => !scripts.includes(u));
+      const chunks = entry.concat(await Promise.all(lazy.map(text)));
+      self.webpackJsonp = [];
+      for (const js of chunks) if (/^\(window\.webpackJsonp=/.test(js)) (0, eval)(js); // not their loader, which would start the app
+      const mods = {}, loaded = {};
+      for (const [, list] of self.webpackJsonp) for (const id of Object.keys(list)) mods[id] ??= list[id];
+      const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+      const need = id => {
+        if (loaded[id]) return loaded[id].exports;
+        const m = loaded[id] = { i: id, l: false, exports: {} };
+        mods[id].call(m.exports, m, m.exports, need);
+        m.l = true;
+        return m.exports;
+      };
+      Object.assign(need, {
+        p: new URL('/', base).href, o: has,
+        d: (o, k, get) => { if (!has(o, k)) Object.defineProperty(o, k, { enumerable: true, get }); },
+        r: o => Object.defineProperty(o, '__esModule', { value: true }),
+        n: o => { const get = o?.__esModule ? () => o.default : () => o; need.d(get, 'a', get); return get; },
+      });
+      const css = [], parts = {};
+      for (const id of Object.keys(mods)) {
+        const src = Function.prototype.toString.call(mods[id]);
+        try {
+          if (/\.push\(\[\w+\.i,/.test(src)) { // css-loader: [id, css, media]
+            const m = need(id), list = m.default || m;
+            if (Array.isArray(list)) for (const [, rules, media] of list) css.push(media ? `@media ${media}{${rules}}` : rules);
+          } else if (/\bAddToNextUp\b/.test(src) && /\bPlaybackNext\b/.test(src) || /\.InstagramLogo=/.test(src)) Object.assign(parts, need(id)); // their two icon lists
+        } catch {} // one that needs a page
+      }
+      const attr = k => ({ className: 'class' })[k] || (k === 'viewBox' ? k : k.replace(/[A-Z]/g, c => '-' + c.toLowerCase()));
+      const html = e => e == null || typeof e === 'boolean' ? '' : Array.isArray(e) ? e.map(html).join('') : typeof e !== 'object' ? String(e)
+        : typeof e.type !== 'string' ? html(e.props.children)
+        : `<${e.type}${Object.entries(e.props).map(([k, v]) => k === 'children' || v == null ? '' : ` ${attr(k)}="${v}"`).join('')}>${html(e.props.children)}</${e.type}>`;
+      const icons = {};
+      for (const [k, spec] of Object.entries(names)) {
+        const [name, cls] = spec.split(' ');
+        try {
+          const { viewBox, children } = parts[name]({}).props;
+          icons[k] = `<svg${cls ? ` class="${cls}"` : ''} viewBox="${viewBox}" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">${html(children)}</svg>`;
+        } catch {} // renamed: our drawn one, if any
+      }
+      return { css: css.join('\n'), icons };
+    }
+    onmessage = e => run(e.data).then(postMessage, err => postMessage({ error: err.message }));
+  }
+  async function collect(version) {
+    const page = await (await fetch('/discover')).text();
+    const scripts = [...new Set(page.match(/https:\/\/a-v2\.sndcdn\.com\/assets\/[^"]+\.js/g))];
+    if (!scripts.length) throw new Error('no scripts on their page');
+    const url = URL.createObjectURL(new Blob([`(${collector})()`], { type: 'text/javascript' })), worker = new Worker(url);
+    const res = await new Promise((resolve, reject) => {
+      worker.onmessage = e => resolve(e.data);
+      worker.onerror = e => reject(new Error(e.message || 'worker failed'));
+      setTimeout(reject, 30000, new Error('timed out'));
+      worker.postMessage({ scripts, names: ICON_NAMES });
+    }).finally(() => { worker.terminate(); URL.revokeObjectURL(url); });
+    if (res.error) throw new Error(res.error);
+    if (!res.css.includes('.playControls') || !res.icons.play) throw new Error('their bundles changed');
+    useStyles(version, res.css, res.icons);
+  }
+  function useStyles(version, css, icons) {
+    $('sc-styles').textContent = css;
+    Object.assign(ICONS, icons);
+    document.body.classList.remove('pocBare');
+    paintIcons(); paintPlayState(); paintVolume();
+    window.ipc?.postMessage('styles:' + JSON.stringify({ version, css, icons }));
+    log(`collected ${Math.round(css.length / 1024)} KB of styles and ${Object.keys(icons).length} icons`);
+  }
+
+  // When the bundles can't be read that way (a new SoundCloud build tool),
+  // the slow way, signed in only: render their own pages in a hidden
+  // same-origin frame and take both from there.
   const ICON_SOURCES = {
     logoIcon: '.header__logoLink-iconOnly svg', logoWordmark: '.header__logoLink-wordmark svg',
     search: '.headerSearch__submit svg',
@@ -879,12 +995,7 @@
       f.remove();
     }
     if (notify === null) localStorage.removeItem(NOTIFY_KEY); else localStorage.setItem(NOTIFY_KEY, notify);
-    const text = [...css].join('\n');
-    $('sc-styles').textContent = text;
-    Object.assign(ICONS, icons);
-    paintIcons(); paintPlayState(); paintVolume();
-    window.ipc?.postMessage('styles:' + JSON.stringify({ version, css: text, icons }));
-    log(`collected ${css.size} style blocks (${Math.round(text.length / 1024)} KB) and ${Object.keys(icons).length}/${Object.keys(ICON_SOURCES).length} icons`);
+    useStyles(version, [...css].join('\n'), icons);
     // renderer keeps the 11 pages' memory until reload; skip while playing (next launch frees it)
     if (audio.paused) window.ipc?.postMessage('reload:' + pathNow());
   }
@@ -939,6 +1050,20 @@
     }
   }
 
+  // A clock whose digits are strips of 0 to 9, slid rather than repainted
+  const setClock = (el, text) => {
+    if (!el || el.dataset.at === text) return;
+    const shape = text.replace(/\d/g, '0');
+    if (el.dataset.shape !== shape) {
+      el.dataset.shape = shape;
+      el.classList.add('pocClock');
+      el.ariaHidden = 'true'; // the strips read as nonsense
+      el.innerHTML = shape.replace(/0/g, `<i><b>${[...'0123456789'].join('\n')}</b></i>`);
+    }
+    el.dataset.at = text;
+    const digits = text.replace(/\D/g, '');
+    el.querySelectorAll('b').forEach((b, k) => { b.style.transform = `translateY(${-10 * digits[k]}%)`; });
+  };
   const fmt = ms => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
   const isDrm = t => !!t.media?.transcodings.some(x => x.format.protocol.includes('encrypted'));
   const art = (t, size) => (t?.artwork_url || t?.tracks?.find(x => x?.artwork_url)?.artwork_url || t?.user?.avatar_url || '').replace('-large.', `-${size}.`);
@@ -1906,7 +2031,7 @@
             <button type="button" data-like="${t.id}" class="pocTrackPill${liked ? ' sc-button-selected' : ''}" title="${liked ? 'Unlike' : 'Like'}">${icon('soundLike')}<span class="pocTrackCount">${kfmt(t.likes_count)}</span></button>
             <form class="pocTrackCompose" id="trackCommentForm">
               <span class="pocTrackCompose__av" style="background-image:url(${esc(me?.avatar_url || '')})"></span>
-              <input id="trackCommentInput" placeholder="Comment at ${initAt}" autocomplete="off" maxlength="1000">
+              <input id="trackCommentInput" placeholder="Write a comment" autocomplete="off" maxlength="1000">
               <button type="submit" title="Post comment" aria-label="Post comment">${sendSvg}</button>
             </form>
             <button type="button" id="trackShare" class="pocTrackCircle" title="Share" aria-label="Share">${icon('share')}</button>
@@ -2727,7 +2852,7 @@
   });
   // A frame shows once its page has drawn its own background (not white),
   // without waiting for slow frames of its own (sign-in's), or once loaded.
-  document.addEventListener('load', e => { if (e.target.classList?.contains('pocEmbed')) setTimeout(() => e.target.classList.add('pocReady'), 50); }, true);
+  document.addEventListener('load', ({ target: f }) => { if (f.classList?.contains('pocEmbed')) setTimeout(() => f.classList.add('pocReady'), 50); }, true); // (e.target is null by the timeout)
   setInterval(() => document.querySelectorAll('.pocEmbed:not(.pocReady)').forEach(f => {
     try {
       const d = f.contentDocument;
@@ -2744,7 +2869,7 @@
     } catch {}
     // their server picks the /n/ frame's first theme from this cookie: ours, so it doesn't load white
     document.cookie = `sc_theme=${themeName()}; max-age=34560000; path=/; domain=soundcloud.com; secure; samesite=lax`;
-    newView().innerHTML = `<iframe class="pocEmbed" title="SoundCloud" src="/${esc(path)}"></iframe>`;
+    newView().innerHTML = `<iframe class="pocEmbed${/^signin\b/.test(path) ? ' pocSignIn' : ''}" title="SoundCloud" src="/${esc(path)}"></iframe>`;
     $('content').style.setProperty('--poc-player', $('playControls').offsetHeight + 'px');
     const f = $('content').firstElementChild, born = Date.now();
     let seen = path.split('?')[0];
@@ -3278,8 +3403,8 @@
       c.offscreen = !isIntersecting;
       if (c.offscreen) {
         c.width = 0;
-        c.playedTo = null;
-        c.wave = null;
+        c.drawn = c.wave = null;
+        showPlayed(c, 0);
         continue;
       }
       const i = Number(c.dataset.i);
@@ -3308,38 +3433,43 @@
     // SoundCloud's 2 px bars with 1 px gaps, drawn at the canvas's real size and pixel ratio
     const dpr = devicePixelRatio || 1, cw = Math.round((c.clientWidth || c.width / 2) * dpr), ch = Math.round((c.clientHeight || 60) * dpr);
     if (c.width !== cw || c.height !== ch) { c.width = cw; c.height = ch; }
-    const g = c.getContext('2d'), W = c.width, H = c.height, pitch = 3 * dpr, bars = Math.floor(W / pitch), max = w.height || 140;
+    const W = c.width, H = c.height, pitch = 3 * dpr, bars = Math.floor(W / pitch), max = w.height || 140;
     // A playlist hero's, as SoundCloud's: bars over a fainter reflection below
     // a baseline 70% down, shaded orange where played, white ahead.
     const hero = 'hero' in c.dataset || 'trackHero' in c.dataset, base = hero ? Math.round(H * 0.7) : H;
-    const shade = g.createLinearGradient(0, 0, 0, base);
-    shade.addColorStop(0, '#ff7a1a'); shade.addColorStop(1, '#ff3300');
-    const PLAYED = hero ? [shade, 'rgba(255, 120, 60, .5)'] : ['#f50'], AHEAD = hero ? ['#fff', 'rgba(255, 255, 255, .45)'] : ['#999'];
-    const paint = ([top, below], from = 0, to = W) => {
-      for (let b = Math.max(0, Math.floor(from / pitch)); b < Math.min(bars, Math.ceil(to / pitch) + 1); b++) {
+    const paint = (canvas, played) => {
+      const g = canvas.getContext('2d'), shade = g.createLinearGradient(0, 0, 0, base);
+      shade.addColorStop(0, '#ff7a1a'); shade.addColorStop(1, '#ff3300');
+      const [top, below] = hero ? (played ? [shade, 'rgba(255, 120, 60, .5)'] : ['#fff', 'rgba(255, 255, 255, .45)']) : [played ? '#f50' : '#999'];
+      g.clearRect(0, 0, W, H);
+      for (let b = 0; b < bars; b++) {
         const v = w.samples[Math.floor(b / bars * w.samples.length)] / max;
         const h = Math.max(2 * dpr, v * base * 0.95), x = Math.round(b * pitch), wd = Math.round(b * pitch + 2 * dpr) - x;
         g.fillStyle = top; g.fillRect(x, base - h, wd, h);
         if (below) { g.fillStyle = below; g.fillRect(x, base + dpr, wd, Math.max(dpr, v * (H - base - dpr))); }
       }
     };
-    // The played part is cut at the exact position, so the bar under the
-    // playhead fills gradually. While playing forward only the new sliver is
-    // painted; redrawing everything every frame cost ~25% CPU.
-    const x = Math.round(progress * W), was = c.playedTo;
-    if (was && was.id === t.id && was.W === W && x >= was.x) {
-      if (x === was.x) return;
-      g.save(); g.beginPath(); g.rect(was.x, 0, x - was.x, H); g.clip();
-      paint(PLAYED, was.x, x);
-      g.restore();
-    } else {
-      g.clearRect(0, 0, W, H);
-      paint(AHEAD);
-      g.save(); g.beginPath(); g.rect(0, 0, x, H); g.clip();
-      paint(PLAYED, 0, x);
-      g.restore();
+    const key = [t.id, W, H].join();
+    if (c.drawn !== key) { c.drawn = key; paint(c, false); showPlayed(c, 0); }
+    showPlayed(c, Math.round(progress * W), played => { played.width = W; played.height = H; paint(played, true); });
+  }
+  // The played part is its own canvas, painted once and uncovered up to the exact position by sliding
+  // its clip one way and itself the other. x is in the canvas's pixels.
+  function showPlayed(c, x, paint) {
+    if (!x) { c.played?.remove(); c.played = null; return; }
+    if (!c.played) {
+      const clip = c.played = document.createElement('div'), at = c.getBoundingClientRect(), box = c.parentElement.getBoundingClientRect();
+      clip.className = 'pocPlayed';
+      clip.style.cssText = `left: ${at.left - box.left}px; top: ${at.top - box.top}px; width: ${at.width}px; height: ${at.height}px`;
+      clip.append(document.createElement('canvas'));
+      paint(clip.firstChild);
+      c.after(clip);
     }
-    c.playedTo = { id: t.id, W, x };
+    if (c.played.x === x) return;
+    c.played.x = x;
+    const rest = (c.width - x) / (devicePixelRatio || 1);
+    c.played.style.transform = `translateX(${-rest}px)`;
+    c.played.firstChild.style.transform = `translateX(${rest}px)`;
   }
 
   // --- Playback
@@ -3437,7 +3567,7 @@
     const estMs = t.full_duration || t.duration || 0;
     trackDur = estMs / 1000;
     setProgress(startFraction);
-    $('passed').textContent = fmt(startFraction * estMs);
+    setClock($('passed'), fmt(startFraction * estMs));
     $('dur').textContent = fmt(estMs);
     drawWave(t, i, startFraction);
     showBadge(t);
@@ -3644,7 +3774,7 @@
     if (px === barPx) return;
     barPx = px;
     const pct = f * 100 + '%';
-    $('bar').style.width = pct; $('handle').style.left = pct;
+    $('bar').style.transform = `scaleX(${f})`; $('handle').style.transform = `translateX(${f * 100}cqw)`;
     if (!stories?.clip) stories?.progress?.style.setProperty('--at', pct);
   };
   function seekTo(f) {
@@ -3661,12 +3791,12 @@
     dragging = true;
     try { timeline.setPointerCapture(e.pointerId); } catch {}
     setProgress(fracAt(e));
-    $('passed').textContent = fmt(fracAt(e) * audio.duration * 1000);
+    setClock($('passed'), fmt(fracAt(e) * audio.duration * 1000));
   });
   timeline.addEventListener('pointermove', e => {
     if (!dragging) return;
     setProgress(fracAt(e));
-    $('passed').textContent = fmt(fracAt(e) * audio.duration * 1000);
+    setClock($('passed'), fmt(fracAt(e) * audio.duration * 1000));
   });
   timeline.addEventListener('pointerup', e => { if (dragging) { dragging = false; seekTo(fracAt(e)); } });
   timeline.addEventListener('pointercancel', () => { dragging = false; });
@@ -3714,7 +3844,7 @@
     const frac = t / durSec;
     setProgress(frac);
     const passed = fmt(t * 1000), dur = fmt(durSec * 1000);
-    if ($('passed').textContent !== passed) $('passed').textContent = passed;
+    setClock($('passed'), passed);
     if ($('dur').textContent !== dur) $('dur').textContent = dur;
     const i = order[pos];
     const row = document.querySelector(`.sound__waveform canvas[data-i="${i}"]`);
@@ -3726,16 +3856,17 @@
     hero?.closest('.fullHero')?.classList.toggle('m-showTracksSummary', !mine);
     if (mine) {
       drawWave(queue[i], i, frac, hero);
-      if ($('setWaveAt').textContent !== passed) $('setWaveAt').textContent = passed;
+      setClock($('setWaveAt'), passed);
       if ($('setWaveDur').textContent !== dur) $('setWaveDur').textContent = dur;
     }
     const th = document.querySelector('canvas[data-track-hero]');
     if (th && queue[i] && String(queue[i].id) === th.dataset.trackId) {
       drawWave(queue[i], i, frac, th);
-      if ($('trackWaveAt')?.textContent !== passed) $('trackWaveAt').textContent = passed;
+      setClock($('trackWaveAt'), passed);
       if ($('trackWaveDur')?.textContent !== dur) $('trackWaveDur').textContent = dur;
       const inp = $('trackCommentInput');
-      if (inp && !inp.value) inp.placeholder = 'Comment at ' + passed;
+      const hint = inp?.matches(':hover, :focus') ? 'Comment at ' + passed : 'Write a comment';
+      if (inp && !inp.value && inp.placeholder !== hint) inp.placeholder = hint; // unguarded, a relayout every frame
     }
   }
   // timeupdate comes only a few times a second, which moves the bar and the
@@ -3744,6 +3875,7 @@
   const tick = () => { frame = audio.paused ? 0 : requestAnimationFrame(tick); paintPosition(); };
   audio.addEventListener('playing', () => { trackLoading = false; if (!frame) frame = requestAnimationFrame(tick); });
   audio.addEventListener('timeupdate', paintPosition);
+  addEventListener('resize', paintPosition); // a paused track's waveform too
   audio.addEventListener('play', () => { paintPlayState(); markPlaying(); report(); });
   audio.addEventListener('pause', () => { paintPlayState(); markPlaying(); report(); });
   audio.addEventListener('ended', () => repeat === 'one' ? (audio.currentTime = 0, audio.play()) : step(1));
@@ -4174,12 +4306,20 @@
     if (!clientId || !store.get('assets')) {
       await refreshFromSite().catch(e => log('asset refresh failed: ' + e.message));
     }
+    // collect CSS/icons when uncached or HARVEST_REV bumped; skip routine CSS hash rotations.
+    // Before the sign-in check: they're there by the time you've signed in.
+    const bare = !ICONS.play, stale = bare || (window.__scStylesVersion || '').split(' ')[0] !== HARVEST_REV;
+    const version = HARVEST_REV + ' ' + (store.get('assets')?.css || []).join(' ');
+    const styled = stale ? collect(version).then(() => true, e => log('collect failed: ' + e.message)) : Promise.resolve(true);
     if (!token) return go('signin');
     me = await api('/me');
-    // harvest CSS/icons when uncached or HARVEST_REV bumped; skip routine CSS hash rotations
-    if ((window.__scStylesVersion || '').split(' ')[0] !== HARVEST_REV || !ICONS.play) {
-      const version = HARVEST_REV + ' ' + (store.get('assets')?.css || []).join(' ');
-      harvest(version).catch(e => log('harvest failed: ' + e.message));
+    const slow = () => harvest(version).catch(e => log('harvest failed: ' + e.message));
+    if (!bare) styled.then(ok => ok || slow());
+    else if (!await styled) { // a minute of plain gray would look stuck
+      $('content').innerHTML = '<div class="pocSetup" role="status"><b>Setting up SoundCloud</b><span>This takes about a minute, and only happens once.</span></div>';
+      window.ipc?.postMessage('tab:drawn');
+      await slow();
+      document.body.classList.remove('pocBare');
     }
     // the account list shows its name and avatar
     const mine = { name: me.username, avatar: me.avatar_url || '' };
@@ -4199,7 +4339,10 @@
     await route();
     log(`first page shown ${Math.round(performance.now())} ms after load`);
   // the window stays hidden until this (or main.rs's 5 s fallback)
-  })().catch(e => status('Error: ' + e.message)).finally(() => window.ipc?.postMessage('tab:drawn'));
+  })().catch(e => {
+    status('Error: ' + e.message);
+    if (document.body.classList.contains('pocBare')) $('content').innerHTML = `<div class="pocSetup" role="status"><b>Couldn’t reach SoundCloud</b><span>${esc(e.message)}</span></div>`;
+  }).finally(() => window.ipc?.postMessage('tab:drawn'));
 })();
 </script>
 </body>

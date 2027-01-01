@@ -15,6 +15,133 @@ const tracks = [11, 12, 13].map((id, i) => ({
   media: { transcodings: [{ url: '/stream-test', format: { protocol: 'progressive' } }] },
 }));
 
+// A first launch: SoundCloud's component CSS is only collected once signed in, so sign-in can't depend on it.
+test('first launch shows the sign-in page', async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+  page.setDefaultTimeout(3500);
+  const errors = [];
+  page.on('pageerror', err => errors.push(err.message));
+  await page.route('**/*', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/__app') return route.fulfill({ contentType: 'text/html', body: html });
+    if (path === '/signin') return route.fulfill({ contentType: 'text/html', body: '<button>Continue</button>' });
+    return route.abort();
+  });
+  await page.addInitScript(() => {
+    if (window.top !== window) return;
+    Object.defineProperty(navigator, 'platform', { value: 'Win32' });
+    window.ipc = { postMessage: msg => { if (msg === 'sc:refresh-keys') setTimeout(() => __scKeys({ clientId: 'fixture', css: [] })); } };
+  });
+  await page.goto('https://soundcloud.com/__app');
+  await page.waitForSelector('.pocEmbed', { state: 'attached' });
+  assert.equal(await page.textContent('#tabPath'), 'signin');
+  const box = await page.evaluate(() => { const { x, y, width, height } = document.querySelector('.pocEmbed').getBoundingClientRect(); return { x, y, width, height }; });
+  assert.deepEqual(box, { x: 0, y: 32, width: 1200, height: 768 }, 'everything under the title bar');
+  await page.frameLocator('.pocEmbed').getByText('Continue').click();
+  for (const id of ['#app > header', '#playControls']) assert.ok(await page.isHidden(id), id);
+  await page.waitForSelector('.pocEmbed.pocReady', { timeout: 1000 }); // on load, not by the 3 s animation
+  assert.deepEqual(errors, []);
+});
+
+// Signed in, before SoundCloud's CSS and icons are here: plain gray, never our unstyled player and its giant icons.
+test('first launch stays gray until the styles are collected', async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+  page.setDefaultTimeout(3500);
+  const cors = { 'access-control-allow-origin': 'https://soundcloud.com', 'access-control-allow-credentials': 'true' };
+  // webpack modules shaped like SoundCloud's: css-loader's runtime, a stylesheet, the icon list
+  const bundle = `(window.webpackJsonp=window.webpackJsonp||[]).push([[1],{
+    1:function(e){e.exports=function(){return[]}},
+    2:function(e,t,n){(e.exports=n(1)(!1)).push([e.i,".playControls{height:48px}",""])},
+    3:function(e,t,n){t.AddToNextUp=t.PlaybackNext=t.Play=function(){return{type:"svg",props:{viewBox:"0 0 8 8",children:{type:"path",props:{d:"M0 0"}}}}}}}]);`;
+  let release;
+  const held = new Promise(r => { release = r; });
+  await page.route('**/*', async route => {
+    const url = new URL(route.request().url());
+    if (url.pathname === '/__app') return route.fulfill({ contentType: 'text/html', body: html });
+    if (url.pathname === '/discover') return route.fulfill({ contentType: 'text/html', body: '<script src="https://a-v2.sndcdn.com/assets/1-a.js"></script>' });
+    if (url.host === 'a-v2.sndcdn.com') { await held; return route.fulfill({ contentType: 'text/javascript', headers: cors, body: bundle }); }
+    if (url.pathname === '/me') return route.fulfill({ json: { id: 1, username: 'Listener' }, headers: cors });
+    return route.abort();
+  });
+  await page.addInitScript(() => {
+    if (window.top !== window) return;
+    document.cookie = 'oauth_token=fixture';
+    localStorage.setItem('scpoc:clientId', '"fixture"');
+    localStorage.setItem('scpoc:assets', '{"css":[]}');
+    window.sent = [];
+    window.ipc = { postMessage: msg => sent.push(msg) };
+  });
+  await page.goto('https://soundcloud.com/__app');
+  await page.waitForTimeout(300);
+  for (const id of ['#app > header', '#playControls', '.tab-title']) assert.ok(await page.isHidden(id), id);
+  assert.equal((await page.textContent('#content')).trim(), '');
+  release();
+  await page.waitForSelector('#playControls', { state: 'visible' });
+  assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.playControls')).height), '48px');
+  const saved = JSON.parse((await page.evaluate(() => sent.find(s => s.startsWith('styles:')))).slice(7));
+  assert.equal(saved.icons.play, '<svg viewBox="0 0 8 8" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M0 0"></path></svg>');
+});
+
+// Repaints during playback, even the clock's once a second, keep about 100 MB in the GPU process.
+test('a playing track repaints nothing', async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1360, height: 850 } });
+  page.setDefaultTimeout(3500);
+  const cors = { 'access-control-allow-origin': 'https://soundcloud.com', 'access-control-allow-credentials': 'true', 'access-control-allow-headers': 'authorization, content-type' };
+  const track = { ...tracks[0], waveform_url: 'https://wave.sndcdn.com/a.png', created_at: '2026-01-01T00:00:00Z' };
+  await page.route('**/*', route => {
+    const url = new URL(route.request().url());
+    if (url.pathname === '/__app') return route.fulfill({ contentType: 'text/html', body: html });
+    if (url.pathname === '/a.json') return route.fulfill({ headers: cors, json: { height: 140, samples: Array.from({ length: 1800 }, (_, i) => 20 + i % 120) } });
+    if (url.origin !== 'https://api-v2.soundcloud.com') return route.abort();
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+    const json = { '/me': { id: 1, username: 'Listener' }, '/resolve': track, '/tracks/11': track }[url.pathname] || { collection: [] };
+    return route.fulfill({ headers: cors, json });
+  });
+  await page.addInitScript(rev => {
+    document.cookie = 'oauth_token=fixture';
+    localStorage.setItem('scpoc:clientId', '"fixture"');
+    localStorage.setItem('scpoc:assets', '{"css":[]}');
+    window.__scStylesVersion = rev;
+    window.__scIcons = { play: '<svg></svg>' };
+    window.ipc = { postMessage() {} };
+    Object.defineProperty(HTMLMediaElement.prototype, 'src', { set() {} });
+    HTMLMediaElement.prototype.play = async function () { this.dispatchEvent(new Event('play')); };
+  }, html.match(/const HARVEST_REV = '([^']+)'/)[1]);
+  await page.goto('https://soundcloud.com/__app');
+  await page.waitForFunction(() => window.__poc);
+  await page.evaluate(() => __poc.go('artist2/song11'));
+  await page.click('.pocTrackHero__play');
+  await page.evaluate(() => {
+    const from = performance.now(), audio = document.getElementById('audio');
+    Object.defineProperties(audio, { duration: { value: 90 }, paused: { value: false }, currentTime: { get: () => 8 + (performance.now() - from) / 1000 } });
+    audio.dispatchEvent(new Event('playing'));
+  });
+  await page.waitForSelector('.pocTrackHero__wave .pocPlayed', { state: 'attached' });
+  const shown = () => page.evaluate(() => {
+    const wave = document.querySelector('canvas[data-track-hero]').getBoundingClientRect(), clip = document.querySelector('.pocPlayed').getBoundingClientRect();
+    // what each clock's window shows of its strips
+    const clock = id => [...document.getElementById(id).childNodes].map(n => n.nodeType === 3 ? n.data : Math.round((n.getBoundingClientRect().y - n.firstChild.getBoundingClientRect().y) / n.getBoundingClientRect().height)).join('');
+    return { at: __poc.audio.currentTime, played: (clip.right - wave.left) / wave.width, clocks: [clock('passed'), clock('trackWaveAt')] };
+  });
+  await page.waitForTimeout(700);
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.pocScroll')).opacity === '0'); // it shows as a page opens
+  await page.waitForTimeout(200);
+  await browser.startTracing(page, { categories: ['devtools.timeline'] });
+  await page.waitForTimeout(2500);
+  const { traceEvents } = JSON.parse((await browser.stopTracing()).toString());
+  const s = await shown(), text = '0:' + String(Math.floor(s.at)).padStart(2, '0');
+  assert.ok(s.at > 10, 'the clock went from 9 to two new digits');
+  assert.deepEqual(s.clocks, [text, text]);
+  assert.ok(Math.abs(s.played - s.at / 90) < 0.005, `played ${s.played} at ${s.at / 90}`);
+  assert.deepEqual(traceEvents.filter(e => e.name === 'Paint').map(e => e.args.data?.nodeName), []);
+});
+
 test('custom window links, New Tracks and first messages', async t => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
