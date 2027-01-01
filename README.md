@@ -24,6 +24,7 @@ last release is [v2.2.0](https://github.com/elric/sc-desktop/releases/tag/v2.2.0
 ## What it does
 
 - Tabs, with an address bar in the active tab and search suggestions in the title bar
+- Your whole Likes list at once: it is saved on the computer (titles and artwork links, not audio), then brought up to date
 - Downloads tracks, albums and playlists with [yt-dlp](https://github.com/yt-dlp/yt-dlp)
 - Discord Rich Presence and Last.fm scrobbling
 - Blocks ads and trackers and hides SoundCloud's promos and Go+ upsells

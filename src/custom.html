@@ -743,6 +743,7 @@
   // soundcloud.com's follow secret, read from their bundle with the client_id; this is its value on 2026-12-03.
   let followSecret = store.get('followSecret') || '5Dpr3ubBw8LFtbvQcd4Hx6hU';
   let queue = [], order = [], pos = -1, hls = null, me = null, nextLikes = null;
+  let likeIds = null; // resolves to true once likedIds holds every like
   let likedIds = new Set(), repostedIds = new Set(), followingIds = new Set(), shuffle = false, repeat = 'none', dragging = false, seekPending = null;
   // Playlist likes/reposts by id, system playlist (station, mix) likes by urn.
   let playlistLikes = new Set(), sysLikes = new Set(), playlistReposts = new Set();
@@ -1065,7 +1066,7 @@
     el.querySelectorAll('b').forEach((b, k) => { b.style.transform = `translateY(${-10 * digits[k]}%)`; });
   };
   const fmt = ms => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
-  const isDrm = t => !!t.media?.transcodings.some(x => x.format.protocol.includes('encrypted'));
+  const isDrm = t => t.drm ?? !!t.media?.transcodings.some(x => x.format.protocol.includes('encrypted'));
   const art = (t, size) => (t?.artwork_url || t?.tracks?.find(x => x?.artwork_url)?.artwork_url || t?.user?.avatar_url || '').replace('-large.', `-${size}.`);
   const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const status = m => log(m);
@@ -1094,8 +1095,8 @@
     if (!append) { queue = []; order = []; }
     // Appending keeps the order so far (it may hold "Next up" insertions).
     for (const t of tracks) { order.push(queue.length); queue.push(t); }
-    if (shuffle) shuffleOrder();
-    if (!append || shuffle) pos = cur ? order.findIndex(i => queue[i].id === cur.id) : -1;
+    if (!append) pos = cur ? order.findIndex(i => queue[i].id === cur.id) : -1;
+    if (shuffle) shuffleOrder(); // keeps the current track first
     // A new page's tracks keep what was added to Next up, right after the current one.
     if (!append && upNext.length) { const n = queue.length; queue = queue.concat(upNext); order.splice(pos + 1, 0, ...upNext.map((_, k) => n + k)); }
     renderQueue();
@@ -1249,20 +1250,118 @@
     ${heading ? `<div class="collectionSection__top sc-py-1x sc-px-2x sc-mb-1x g-flex-row-centered-spread"><h2 class="collectionSection__subHeading sc-text-light sc-text-primary sc-type-large sc-text-h3">${heading}</h2></div>` : ''}
     <div class="collectionSection__list sc-clearfix"><div class="${kind} sc-mx-2x lazyLoadingList"><ul class="lazyLoadingList__list sc-list-nostyle sc-clearfix" id="${listId}"></ul><div class="lazyLoadingList__sentinel"></div></div></div></div></section>`;
 
+  // --- Your liked tracks. The whole list is kept in IndexedDB (a big one passes the
+  // 5 MB of localStorage, which SoundCloud's pages share), so it shows at once.
+  const likesDb = (mode, run) => new Promise((resolve, reject) => {
+    const open = indexedDB.open('scpoc', 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('likes');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result, tx = db.transaction('likes', mode), req = run(tx.objectStore('likes'));
+      tx.oncomplete = () => { db.close(); resolve(req.result); };
+      tx.onabort = () => { db.close(); reject(tx.error); };
+    };
+  });
+  // What tiles and the queue show. Not the streams: their authorization expires, so play() asks for them.
+  const slimLike = ({ at, track: t }) => ({ at, track: {
+    kind: t.kind, id: t.id, title: t.title, permalink_url: t.permalink_url, secret_token: t.secret_token, artwork_url: t.artwork_url,
+    duration: t.duration, full_duration: t.full_duration, waveform_url: t.waveform_url, user_id: t.user_id, drm: isDrm(t),
+    user: t.user && { id: t.user.id, username: t.user.username, permalink: t.user.permalink, avatar_url: t.user.avatar_url },
+  } });
+  // A tile grid as tall as its whole list, with tiles only for the rows near
+  // the window: thousands of them would take hundreds of MB. Returns show(tracks).
+  function trackGrid(ul) {
+    const drawn = new Map(), off = new AbortController(), FIRST = 48;
+    let pairs = [];
+    const fill = (from, to) => {
+      for (const [i, li] of drawn) if (i < from || i >= to) { li.remove(); drawn.delete(i); }
+      for (let i = from, at = ul.firstChild; i < Math.min(to, pairs.length); i++) {
+        if (drawn.has(i)) { at = drawn.get(i).nextSibling; continue; }
+        const li = tile(...pairs[i]);
+        drawn.set(i, li);
+        ul.insertBefore(li, at);
+        markItem(li);
+      }
+    };
+    const draw = () => {
+      if (!ul.isConnected) return off.abort();
+      // measured every time: the columns follow the window, and the CSS may arrive late
+      const tops = [...ul.children].map(li => li.getBoundingClientRect().top), cols = tops.findIndex(y => y > tops[0] + 1);
+      if (cols < 1) return; // a single row
+      const row = tops[cols] - tops[0], rows = Math.ceil(pairs.length / cols), scrolled = -ul.getBoundingClientRect().top;
+      const from = Math.max(0, Math.min(rows - 2, Math.floor((scrolled - innerHeight) / row)));
+      const to = Math.min(rows, Math.max(from + 2, Math.ceil((scrolled + 2 * innerHeight) / row)));
+      ul.style.paddingTop = from * row + 'px';
+      ul.style.paddingBottom = (rows - to) * row + 'px';
+      fill(from * cols, to * cols);
+    };
+    addEventListener('scroll', draw, { passive: true, signal: off.signal });
+    new ResizeObserver(draw).observe(ul);
+    return tracks => {
+      const old = pairs;
+      pairs = addTracks(tracks);
+      const same = i => pairs[i] && ['id', 'title', 'artwork_url'].every(k => pairs[i][0][k] === old[i][0][k]);
+      if (![...drawn.keys()].every(same)) fill(0, 0);
+      if (drawn.size < FIRST) fill(0, FIRST);
+      draw();
+    };
+  }
+  // The saved list first, then what changed since. A first visit shows the newest
+  // page and adds the rest as it comes; leaving stops it, and the next visit goes on.
+  async function viewLikes(token, force) {
+    const url = `/users/${me.id}/track_likes`, left = () => token !== viewToken;
+    const saved = await likesDb('readonly', s => s.get(me.id)).catch(e => log('likes cache: ' + e?.message));
+    if (left()) return;
+    // items: { at, track }, newest first; next: the page an unfinished first load goes on with
+    let { items, next } = saved || { items: [], next: null };
+    const had = items.length > 0, whole = force && !next;
+    const show = trackGrid($('grid')), paint = () => show(items.map(x => x.track));
+    const save = () => likesDb('readwrite', s => s.put({ items: items.map(slimLike), next }, me.id)).catch(e => log('likes cache: ' + e?.message));
+    const read = page => page.collection.filter(x => x.track?.kind === 'track').map(x => { likedIds.add(x.track.id); return { at: x.created_at, track: x.track }; });
+    if (had) paint();
+    const newest = async () => {
+      const known = new Map(items.map(x => [x.track.id, x.at]));
+      let page = await api(url, { limit: 200 }); // the most a page holds
+      const got = read(page);
+      // Down to a like that's saved already, or all of them on a refresh, for changed titles and artwork.
+      while (had && page.next_href && !left() && (whole || !got.some(x => known.get(x.track.id) === x.at))) {
+        page = await api(page.next_href);
+        got.push(...read(page).map(slimLike));
+      }
+      if (left()) return;
+      if (had && page.next_href) {
+        const ids = new Set(got.map(x => x.track.id)), last = got.at(-1).at;
+        items = got.concat(items.filter(x => x.at <= last && !ids.has(x.track.id)));
+      } else { items = got; next = page.next_href; }
+      paint();
+    };
+    const rest = async () => {
+      for (let n = 1; next && !left(); n++) {
+        const page = await api(next);
+        items.push(...read(page).map(slimLike));
+        next = page.next_href;
+        if (!left()) paint();
+        if (n % 5 === 0) save(); // quitting midway keeps most of it
+      }
+      // Older likes removed elsewhere since (the id list is read at launch).
+      if (left() || !await likeIds || left()) return;
+      const kept = items.filter(x => likedIds.has(x.track.id));
+      if (kept.length < items.length) { items = kept; paint(); }
+    };
+    const work = newest();
+    if (!had) { await work; if (left()) return; }
+    work.then(rest).catch(e => status('Error: ' + e.message)).finally(save);
+  }
+
   // ---- Library (you/...)
   const LIB_TABS = [['library', 'Overview'], ['likes', 'Likes'], ['sets', 'Playlists'], ['albums', 'Albums'], ['stations', 'Stations'], ['following', 'Following'], ['history', 'History']];
-  async function viewLibrary(tab, token) {
+  async function viewLibrary(tab, token, force) {
     const tabs = LIB_TABS.map(([k, label]) => `<li class="g-tabs-item networkTabs__${k}">${link('you/' + k, 'g-tabs-link' + (k === tab ? ' active' : ''), label)}</li>`).join('');
     const headings = { likes: 'Hear the tracks you’ve liked:', sets: 'Hear your own playlists and the playlists you’ve liked:', albums: 'Hear the albums you’ve liked:', stations: 'Hear the stations you’ve liked:', following: 'Hear what the people you follow have posted:', history: 'Hear the tracks you’ve played:' };
     newView().innerHTML = `<div><div class="l-collection"><div class="l-nav sc-mt-3x sc-mb-2x"><ul class="collectionNav g-tabs g-tabs-large">${tabs}</ul></div>
       <div class="l-main sc-pb-5x"><div class="collection" id="lib">${tab === 'library' ? '' : sectionShell(headings[tab], 'grid')}</div></div></div></div>`;
     const grid = () => $('grid');
-    if (tab === 'likes') return paged(token, `/users/${me.id}/track_likes`, { limit: 48 }, (page, first) => {
-      const tracks = page.collection.map(l => l.track);
-      tracks.forEach(t => t && likedIds.add(t.id));
-      grid().append(...addTracks(tracks, !first).map(([t, i]) => tile(t, i)));
-      markPlaying();
-    });
+    if (tab === 'likes') return viewLikes(token, force);
     if (tab === 'history') return paged(token, '/me/play-history/tracks', { limit: 48 }, (page, first) => {
       grid().append(...addTracks(page.collection.map(x => x.track), !first).map(([t, i]) => tile(t, i)));
       markPlaying();
@@ -2933,7 +3032,7 @@
     if (p === 'discover' || p === '') { await viewHome(token); return { title: 'Home', nav: 'discover' }; }
     if (parts[0] === 'discover' && parts[1] === 'section') return { ...(await viewSection(decodeURIComponent(parts[2] || ''), token)), nav: 'discover' };
     if (p === 'feed') { await viewFeed(token); return { title: 'Feed', nav: 'stream' }; }
-    if (parts[0] === 'you') { const tab = parts[1] || 'library'; await viewLibrary(tab, token); return { title: 'Library', nav: 'library' }; }
+    if (parts[0] === 'you') { const tab = parts[1] || 'library'; await viewLibrary(tab, token, force); return { title: 'Library', nav: 'library' }; }
     if (parts[1] === 'sets' && parts[2]) return { ...(await viewSet(p, token)), nav: '' };
     if (parts.length === 1 || PROFILE_TAB_KEYS.has(parts[1])) return { ...(await viewProfile(parts[0], parts[1] || '', token)), nav: '' };
     // A track's likes, reposts, related and sets lists: SoundCloud's own pages.
@@ -3474,18 +3573,20 @@
 
   // --- Playback
   const current = () => queue[order[pos]];
+  function markItem(el) {
+    const t = current();
+    const on = !!t && queue[Number(el.dataset.i)]?.id === t.id && !audio.paused;
+    el.querySelector('.trackItem')?.classList.toggle('active', !!t && queue[Number(el.dataset.i)]?.id === t.id);
+    el.querySelector('.playableTile')?.classList.toggle('m-playing', on);
+    if (el.classList.contains('pocTrackRel__item')) el.classList.toggle('m-playing', on);
+    const btn = el.querySelector('.sc-button-play');
+    btn?.classList.toggle('sc-button-pause', on);
+    const holder = el.querySelector('.pocPlayIcon');
+    if (holder) holder.innerHTML = on ? TILE_PAUSE : icon(holder.dataset.kind || 'tilePlay');
+  }
   function markPlaying() {
     const t = current();
-    document.querySelectorAll('[data-i]:not(canvas)').forEach(el => {
-      const on = !!t && queue[Number(el.dataset.i)]?.id === t.id && !audio.paused;
-      el.querySelector('.trackItem')?.classList.toggle('active', !!t && queue[Number(el.dataset.i)]?.id === t.id);
-      el.querySelector('.playableTile')?.classList.toggle('m-playing', on);
-      if (el.classList.contains('pocTrackRel__item')) el.classList.toggle('m-playing', on);
-      const btn = el.querySelector('.sc-button-play');
-      btn?.classList.toggle('sc-button-pause', on);
-      const holder = el.querySelector('.pocPlayIcon');
-      if (holder) holder.innerHTML = on ? TILE_PAUSE : icon(holder.dataset.kind || 'tilePlay');
-    });
+    document.querySelectorAll('[data-i]:not(canvas)').forEach(markItem);
     const th = document.querySelector('[data-track-hero-id]');
     if (th) {
       const on = !!t && String(t.id) === th.dataset.trackHeroId && !audio.paused;
@@ -3573,8 +3674,11 @@
     showBadge(t);
     renderQueue();
     if (!t.media) {
-      t = queue[i] = (await api('/tracks', { ids: t.id }))[0];
+      // (/resolve for a private track, which needs its secret link)
+      const fresh = (await api('/tracks', { ids: t.id }))[0] || await api('/resolve', { url: 'https://soundcloud.com/' + trackPath(t) }).catch(() => null);
       if (seq !== playSeq) return;
+      if (!fresh?.media) { trackLoading = false; stories?.error(); return status(`“${t.title}” is no longer available`); }
+      Object.assign(t, fresh); // not queue[i]: the list on screen may have changed since
     }
     // Encrypted streams: FairPlay (cbc) in WKWebView, PlayReady (ctr) in WebView2,
     // whose Widevine SoundCloud's licence server refuses (403). Linux plays
@@ -4327,7 +4431,7 @@
     window.ipc?.postMessage('account:me:' + JSON.stringify(mine));
     $('meAvatar').style.backgroundImage = `url(${me.avatar_url})`;
     $('headerRight').style.display = ''; // hidden until signed in
-    allIds('/me/track_likes/ids').then(ids => { ids.forEach(id => likedIds.add(id)); paintSocial(); }).catch(e => log('like ids: ' + e.message));
+    likeIds = allIds('/me/track_likes/ids').then(ids => { ids.forEach(id => likedIds.add(id)); paintSocial(); return true; }).catch(e => log('like ids: ' + e.message));
     allIds('/me/track_reposts/ids').then(ids => { repostedIds = ids; paintSocial(); }).catch(e => log('repost ids: ' + e.message));
     allIds(`/users/${me.id}/followings/ids`).then(ids => { followingIds = ids; paintSocial(); }).catch(e => log('following ids: ' + e.message));
     allIds('/me/playlist_likes/ids').then(ids => { ids.forEach(id => playlistLikes.add(id)); paintSocial(); }).catch(e => log('playlist like ids: ' + e.message));
