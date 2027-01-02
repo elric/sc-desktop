@@ -2895,9 +2895,12 @@
     const st = w.document.createElement('style');
     // (secure.soundcloud.com's sign-in form keeps a light colour scheme: a frame whose scheme differs
     // from the page around it gets an opaque white background, the bars around the form)
-    st.textContent = 'iframe[src*="secure.soundcloud.com"] { color-scheme: normal !important; background: transparent !important; } iframe.webiIframe { color-scheme: normal !important; } header.header, .playControls, .l-footer, .l-product-banners { display: none !important; } #app .l-container.l-content, #content { padding-top: 0 !important; } .l-top { top: 0 !important; } .webiIframeV2Layout.playerVisible:not(.fullScreen) { height: 100% !important; }'; // .l-top: pinned under their (hidden) 46px header; webi: room left for their hidden player
+    // (and the form's page is white until its styles are in: unseen till it has loaded, 8 s at most)
+    st.textContent = '@keyframes pocShow { to { opacity: 1; } } iframe[src*="/web-auth"]:not([data-poc-loaded]) { opacity: 0; animation: pocShow 0s 8s forwards; } iframe[src*="secure.soundcloud.com"] { color-scheme: normal !important; background: transparent !important; } iframe.webiIframe { color-scheme: normal !important; } header.header, .playControls, .l-footer, .l-product-banners { display: none !important; } #app .l-container.l-content, #content { padding-top: 0 !important; } .l-top { top: 0 !important; } .webiIframeV2Layout.playerVisible:not(.fullScreen) { height: 100% !important; }'; // .l-top: pinned under their (hidden) 46px header; webi: room left for their hidden player
     w.document.documentElement.appendChild(st);
     w.document.documentElement.style.colorScheme = themeName();
+    // (a frame's first load is its empty start, still readable from here; the form's own page isn't)
+    w.document.addEventListener('load', ({ target: f }) => { if (f.tagName === 'IFRAME' && !f.contentDocument) f.dataset.pocLoaded = ''; }, true);
     // Keep media in its own frame so navigation releases the entire document.
     const frameMedia = w.__pocMedia = new Set();
     const P = w.HTMLMediaElement.prototype, play = P.play;
@@ -3729,11 +3732,11 @@
         maxBufferLength: 15,
         maxMaxBufferLength: 30,
         maxBufferSize: 10 * 1000 * 1000,
+        // it is attached as video/mp4, which WebKitGTK refuses without an H.264 decoder
+        preferManagedMediaSource: !isLinux,
         xhrSetup: (xhr, url) => { if (new URL(url).pathname.endsWith('.m3u8')) xhr.setRequestHeader('X-SC-Application-Id', appId); },
         // hls.js unwraps the PlayReady challenge and sends the licence back as is.
         ...(drm && !isMac && {
-        // it is attached as video/mp4, which WebKitGTK refuses without an H.264 decoder
-        preferManagedMediaSource: !isLinux,
           emeEnabled: true,
           drmSystems: { 'com.microsoft.playready': { licenseUrl: LICENSE.replace(/fairplay$/, 'playready') } },
           licenseXhrSetup: (xhr, url) => {

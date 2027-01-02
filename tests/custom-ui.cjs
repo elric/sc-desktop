@@ -52,6 +52,38 @@ test('first launch shows the sign-in page', async t => {
   assert.deepEqual(errors, []);
 });
 
+// The form is another site's page in a frame, white until its styles are in.
+test('the sign-in form is unseen until it has loaded', async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(3500);
+  let finish;
+  const styles = new Promise(r => { finish = r; });
+  await page.route('**/*', async route => {
+    const { host, pathname } = new URL(route.request().url()), html_ = body => route.fulfill({ contentType: 'text/html', body });
+    if (pathname === '/__app') return html_(html);
+    // as soundcloud.com does it: the frame is added empty, then sent to the form
+    if (pathname === '/signin') return html_('<body><script>const f = document.body.appendChild(document.createElement("iframe")); setTimeout(() => { f.src = "https://secure.soundcloud.com/web-auth"; }, 50);</script>');
+    if (pathname === '/web-auth') return html_('<link rel="stylesheet" href="/form.css"><button>Continue</button>');
+    if (host === 'secure.soundcloud.com') { await styles; return route.fulfill({ contentType: 'text/css', body: '' }); }
+    return route.abort();
+  });
+  await page.addInitScript(() => {
+    if (window.top !== window) return;
+    window.ipc = { postMessage: msg => { if (msg === 'sc:refresh-keys') setTimeout(() => __scKeys({ clientId: 'fixture', css: [] })); } };
+  });
+  await page.goto('https://soundcloud.com/__app');
+  const form = page.frameLocator('.pocEmbed').locator('iframe[src*="/web-auth"]'), opacity = () => form.evaluate(f => getComputedStyle(f).opacity);
+  await form.waitFor({ state: 'attached' });
+  await page.waitForTimeout(300);
+  assert.equal(await opacity(), '0');
+  finish();
+  await form.contentFrame().getByText('Continue').waitFor();
+  await page.waitForTimeout(100);
+  assert.equal(await opacity(), '1');
+});
+
 // WebKitGTK has ManagedMediaSource, which hls.js attaches as <source type="video/mp4">: refused without an H.264 decoder.
 test('Linux streams do not need a video decoder', async t => {
   const browser = await chromium.launch();
