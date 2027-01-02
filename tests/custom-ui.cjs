@@ -15,7 +15,14 @@ const tracks = [11, 12, 13].map((id, i) => ({
   media: { transcodings: [{ url: '/stream-test', format: { protocol: 'progressive' } }] },
 }));
 
-// A first launch: SoundCloud's component CSS is only collected once signed in, so sign-in can't depend on it.
+const cors = { 'access-control-allow-origin': 'https://soundcloud.com', 'access-control-allow-credentials': 'true', 'access-control-allow-headers': 'authorization, content-type' };
+// webpack modules shaped like SoundCloud's: css-loader's runtime, a stylesheet, the icon list
+const bundle = `(window.webpackJsonp=window.webpackJsonp||[]).push([[1],{
+  1:function(e){e.exports=function(){return[]}},
+  2:function(e,t,n){(e.exports=n(1)(!1)).push([e.i,".playControls{height:48px}",""])},
+  3:function(e,t,n){t.AddToNextUp=t.PlaybackNext=t.Play=function(){return{type:"svg",props:{viewBox:"0 0 8 8",children:{type:"path",props:{d:"M0 0"}}}}}}}]);`;
+
+// A first launch whose styles can't be collected (every other request fails): sign-in must not need them.
 test('first launch shows the sign-in page', async t => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
@@ -45,18 +52,52 @@ test('first launch shows the sign-in page', async t => {
   assert.deepEqual(errors, []);
 });
 
+// The whole first run: gray, the form, signing in, the styled app. The player is never on screen without its styles.
+test('signing in on a fresh install opens the styled app', async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+  page.setDefaultTimeout(5000);
+  const errors = [];
+  page.on('pageerror', err => errors.push(err.message));
+  await page.route('**/*', async route => {
+    const url = new URL(route.request().url()), html_ = body => route.fulfill({ contentType: 'text/html', body });
+    if (url.pathname === '/__app') return html_(html);
+    if (url.pathname === '/signin') return html_(`<button onclick="document.cookie = 'oauth_token=fixture; path=/'">Continue</button>`);
+    if (url.pathname === '/discover') return html_('<script src="https://a-v2.sndcdn.com/assets/1-a.js"></script>');
+    if (url.host === 'a-v2.sndcdn.com') { await new Promise(r => setTimeout(r, 400)); return route.fulfill({ contentType: 'text/javascript', headers: cors, body: bundle }); }
+    if (url.origin !== 'https://api-v2.soundcloud.com') return route.abort();
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+    return route.fulfill({ headers: cors, json: url.pathname === '/me' ? { id: 1, username: 'Listener' } : { collection: [] } });
+  });
+  await page.addInitScript(() => {
+    if (window.top !== window) return;
+    localStorage.setItem('scpoc:clientId', '"fixture"');
+    localStorage.setItem('scpoc:assets', '{"css":[]}');
+    window.ipc = { postMessage: msg => { if (msg === 'reload') location.reload(); } };
+    const watch = () => {
+      const h = document.getElementById('playControls')?.getBoundingClientRect().height || 0;
+      if (h > 48) sessionStorage.setItem('unstyled', h);
+      requestAnimationFrame(watch);
+    };
+    requestAnimationFrame(watch);
+  });
+  await page.goto('https://soundcloud.com/__app');
+  await page.frameLocator('.pocSignIn').getByText('Continue').click();
+  await page.waitForSelector('#playControls', { state: 'visible' });
+  assert.ok(await page.isVisible('#app > header'));
+  assert.equal(await page.locator('.pocSignIn').count(), 0);
+  assert.equal(await page.textContent('#tabPath'), 'discover');
+  assert.equal(await page.evaluate(() => sessionStorage.getItem('unstyled')), null);
+  assert.deepEqual(errors, []);
+});
+
 // Signed in, before SoundCloud's CSS and icons are here: plain gray, never our unstyled player and its giant icons.
 test('first launch stays gray until the styles are collected', async t => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1200, height: 800 } });
   page.setDefaultTimeout(3500);
-  const cors = { 'access-control-allow-origin': 'https://soundcloud.com', 'access-control-allow-credentials': 'true' };
-  // webpack modules shaped like SoundCloud's: css-loader's runtime, a stylesheet, the icon list
-  const bundle = `(window.webpackJsonp=window.webpackJsonp||[]).push([[1],{
-    1:function(e){e.exports=function(){return[]}},
-    2:function(e,t,n){(e.exports=n(1)(!1)).push([e.i,".playControls{height:48px}",""])},
-    3:function(e,t,n){t.AddToNextUp=t.PlaybackNext=t.Play=function(){return{type:"svg",props:{viewBox:"0 0 8 8",children:{type:"path",props:{d:"M0 0"}}}}}}}]);`;
   let release;
   const held = new Promise(r => { release = r; });
   await page.route('**/*', async route => {
@@ -92,7 +133,6 @@ test('a playing track repaints nothing', async t => {
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1360, height: 850 } });
   page.setDefaultTimeout(3500);
-  const cors = { 'access-control-allow-origin': 'https://soundcloud.com', 'access-control-allow-credentials': 'true', 'access-control-allow-headers': 'authorization, content-type' };
   const track = { ...tracks[0], waveform_url: 'https://wave.sndcdn.com/a.png', created_at: '2026-01-01T00:00:00Z' };
   await page.route('**/*', route => {
     const url = new URL(route.request().url());
