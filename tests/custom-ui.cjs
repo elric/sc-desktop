@@ -52,6 +52,35 @@ test('first launch shows the sign-in page', async t => {
   assert.deepEqual(errors, []);
 });
 
+// WebKitGTK has ManagedMediaSource, which hls.js attaches as <source type="video/mp4">: refused without an H.264 decoder.
+test('Linux streams do not need a video decoder', async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(3500);
+  const hlsTrack = { ...tracks[0], media: { transcodings: [{ url: '/stream-test', format: { protocol: 'hls', mime_type: 'audio/mp4; codecs="mp4a.40.2"' } }] } };
+  await page.route('**/*', route => {
+    const url = new URL(route.request().url());
+    if (url.pathname === '/__app') return route.fulfill({ contentType: 'text/html', body: html });
+    if (url.origin !== 'https://api-v2.soundcloud.com') return route.abort();
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+    return route.fulfill({ headers: cors, json: url.pathname === '/me' ? { id: 1, username: 'Listener' } : url.pathname === '/stream-test' ? { url: 'https://example.invalid/a.m3u8' } : { collection: [] } });
+  });
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'platform', { value: 'Linux x86_64' });
+    window.ManagedMediaSource = class extends MediaSource {};
+    document.cookie = 'oauth_token=fixture';
+    localStorage.setItem('scpoc:clientId', '"fixture"');
+    window.ipc = { postMessage() {} };
+  });
+  await page.goto('https://soundcloud.com/__app');
+  await page.waitForFunction(() => window.__poc);
+  await page.addScriptTag({ content: src('../vendor/hls.min.js') });
+  await page.evaluate(t => { __poc.addNext([t]); __poc.play(0); }, hlsTrack);
+  await page.waitForFunction(() => document.querySelector('#audio').src.startsWith('blob:') || document.querySelector('#audio source'));
+  assert.equal(await page.locator('#audio source').count(), 0);
+});
+
 // The whole first run: gray, the form, signing in, the styled app. The player is never on screen without its styles.
 test('signing in on a fresh install opens the styled app', async t => {
   const browser = await chromium.launch();

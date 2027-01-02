@@ -3732,6 +3732,8 @@
         xhrSetup: (xhr, url) => { if (new URL(url).pathname.endsWith('.m3u8')) xhr.setRequestHeader('X-SC-Application-Id', appId); },
         // hls.js unwraps the PlayReady challenge and sends the licence back as is.
         ...(drm && !isMac && {
+        // it is attached as video/mp4, which WebKitGTK refuses without an H.264 decoder
+        preferManagedMediaSource: !isLinux,
           emeEnabled: true,
           drmSystems: { 'com.microsoft.playready': { licenseUrl: LICENSE.replace(/fairplay$/, 'playready') } },
           licenseXhrSetup: (xhr, url) => {
