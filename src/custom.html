@@ -1314,7 +1314,7 @@
     if (left()) return;
     // items: { at, track }, newest first; next: the page an unfinished first load goes on with
     let { items, next } = saved || { items: [], next: null };
-    const had = items.length > 0, whole = force && !next;
+    const had = items.length > 0, whole = force; // (a refresh also mends a first load whose next page is refused)
     const show = trackGrid($('grid')), paint = () => show(items.map(x => x.track));
     const save = () => likesDb('readwrite', s => s.put({ items: items.map(slimLike), next }, me.id)).catch(e => log('likes cache: ' + e?.message));
     const read = page => page.collection.filter(x => x.track?.kind === 'track').map(x => { likedIds.add(x.track.id); return { at: x.created_at, track: x.track }; });
@@ -3650,9 +3650,10 @@
   }
 
   const b64 = bytes => { let s = ''; for (const b of bytes) s += String.fromCharCode(b); return btoa(s); };
-  let playSeq = 0, trackLoading = false, trackDur = 0;
+  let playSeq = 0, trackLoading = false, trackDur = 0, goneInRow = 0;
 
-  async function play(i, startFraction = 0) {
+  // direction: where to go on when the track is gone
+  async function play(i, startFraction = 0, direction = 1) {
     if (i < 0 || i >= queue.length) return;
     const seq = ++playSeq;
     // tear down previous stream immediately so stale currentTime/duration never flashes on new track
@@ -3680,7 +3681,14 @@
       // (/resolve for a private track, which needs its secret link)
       const fresh = (await api('/tracks', { ids: t.id }))[0] || await api('/resolve', { url: 'https://soundcloud.com/' + trackPath(t) }).catch(() => null);
       if (seq !== playSeq) return;
-      if (!fresh?.media) { trackLoading = false; stories?.error(); return status(`“${t.title}” is no longer available`); }
+      if (!fresh?.media) {
+        trackLoading = false;
+        status(`“${t.title}” is no longer available`);
+        window.__downloadStatus?.(`“${t.title}” is no longer available`);
+        if (stories) return stories.error();
+        if (++goneInRow < order.length) step(direction); // (a whole list can be gone, on repeat)
+        return;
+      }
       Object.assign(t, fresh); // not queue[i]: the list on screen may have changed since
     }
     // Encrypted streams: FairPlay (cbc) in WKWebView, PlayReady (ctr) in WebView2,
@@ -3693,6 +3701,7 @@
         || list.find(x => x.format.protocol === 'hls' && /mp4a|mpeg/.test(x.format.mime_type));
       return isLinux ? clearStream || drmStream : drmStream || clearStream;
     };
+    goneInRow = 0;
     const full = t.media.transcodings.filter(x => !x.snipped);
     // A Go+ track on a non-Go+ account has only snipped (30 s) streams. Play
     // the preview rather than nothing, as soundcloud.com's own player does.
@@ -3774,7 +3783,7 @@
     let next = pos + d;
     if (repeat === 'all') next = (next + order.length) % order.length;
     if (next < 0 || next >= order.length) return;
-    play(order[next]);
+    play(order[next], 0, d);
   };
 
   function showBadge(t) {

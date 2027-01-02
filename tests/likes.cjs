@@ -25,13 +25,14 @@ test('liked tracks are all there at once, from the saved list', async t => {
   page.on('pageerror', err => errors.push(err.message));
   // newest first: ids 1450 … 1001
   let likes = Array.from({ length: 450 }, (_, i) => like(1450 - i, 450 - i));
-  let asked = [], hold = null, gate = null;
+  let asked = [], hold = null, gate = null, gone = new Set();
   await page.route('**/*', async route => {
     const url = new URL(route.request().url()), path = url.pathname;
     if (path === '/__app') return route.fulfill({ contentType: 'text/html', body: html });
     if (url.origin !== 'https://api-v2.soundcloud.com') return route.abort();
     const headers = { 'access-control-allow-origin': 'https://soundcloud.com', 'access-control-allow-credentials': 'true', 'access-control-allow-headers': 'authorization, content-type' };
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    if (url.searchParams.has('stale')) return route.fulfill({ status: 400, headers, json: {} });
     let json = { collection: [] };
     if (path === '/me') json = { id: 1, username: 'Listener' };
     else if (path === '/me/track_likes/ids') json.collection = likes.map(x => x.track.id);
@@ -40,7 +41,7 @@ test('liked tracks are all there at once, from the saved list', async t => {
       asked.push(at);
       if (hold?.(at)) await gate;
       json = { collection: likes.slice(at, at + n), next_href: at + n < likes.length ? `https://api-v2.soundcloud.com${path}?offset=${at + n}&limit=${n}` : null };
-    } else if (path === '/tracks') json = likes.map(x => x.track).filter(x => url.searchParams.get('ids').split(',').includes(String(x.id)));
+    } else if (path === '/tracks') json = likes.map(x => x.track).filter(x => !gone.has(x.id) && url.searchParams.get('ids').split(',').includes(String(x.id)));
     else if (path === '/stream-test') json = { url: 'https://example.invalid/silent' };
     await route.fulfill({ json, headers });
   });
@@ -148,5 +149,32 @@ test('liked tracks are all there at once, from the saved list', async t => {
   await page.evaluate(() => { scrollTo(0, 0); __poc.render('you/likes', true); });
   await page.getByText('New 2000', { exact: true }).waitFor();
   assert.deepEqual(asked, [0, 200, 400]);
+  await until(saved, { n: 449, more: false, media: false });
+
+  // Saved tracks deleted since: said so, and passed over either way.
+  const at = i => page.waitForFunction(i => __poc.current?.media && __poc.current === __poc.queue[i], i);
+  gone = new Set(await page.evaluate(() => [__poc.queue[301].id, __poc.queue[302].id]));
+  await page.evaluate(() => { __poc.play(300); });
+  await at(300);
+  await page.evaluate(() => document.getElementById('audio').dispatchEvent(new Event('ended')));
+  await at(303);
+  assert.match(await page.textContent('.pocToast'), /no longer available/);
+  await page.evaluate(() => document.querySelector('#playControls .playControls__prev, #playControls .skipControl__previous').click());
+  await at(300);
+
+  // A first load whose next page is refused: a refresh gets the whole list.
+  await page.evaluate(() => { __poc.go('feed'); });
+  await page.evaluate(() => new Promise(res => {
+    const open = indexedDB.open('scpoc', 1);
+    open.onsuccess = () => {
+      const store = open.result.transaction('likes', 'readwrite').objectStore('likes'), get = store.get(1);
+      get.onsuccess = () => { store.put({ items: get.result.items.slice(0, 200), next: 'https://api-v2.soundcloud.com/users/1/track_likes?stale=1' }, 1).onsuccess = () => { open.result.close(); res(); }; };
+    };
+  }));
+  await page.evaluate(() => __poc.go('you/likes'));
+  await count(200);
+  await page.evaluate(() => __poc.render('you/likes', true));
+  await count(449);
+  await until(saved, { n: 449, more: false, media: false });
   assert.deepEqual(errors, []);
 });
