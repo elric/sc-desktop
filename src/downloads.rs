@@ -332,9 +332,15 @@ impl Downloads {
         // one ERROR line per track yt-dlp gave up on; it carries on with the rest
         let d = self.clone();
         let errors = std::thread::spawn(move || {
-            let mut retry = false;
+            let (mut retry, mut told, mut last) = (false, false, String::new());
             for line in std::io::BufReader::new(stderr).lines().map_while(Result::ok) {
-                let Some(msg) = line.strip_prefix("ERROR:") else { continue };
+                let Some(msg) = line.strip_prefix("ERROR:") else {
+                    if !line.trim().is_empty() && !line.starts_with("WARNING:") {
+                        last = line.trim().chars().take(200).collect();
+                    }
+                    continue;
+                };
+                told = true;
                 if msg.trim_start().starts_with("Postprocessing:") {
                     continue; // saved all the same, without its cover or tags
                 }
@@ -355,7 +361,7 @@ impl Downloads {
                     }
                 });
             }
-            retry
+            (retry, (!told).then_some(last))
         });
 
         for line in std::io::BufReader::new(stdout).lines().map_while(Result::ok) {
@@ -411,8 +417,16 @@ impl Downloads {
                 });
             }
         }
-        let retry = errors.join().unwrap_or(false);
+        let (retry, crash) = errors.join().unwrap_or_default();
         let ok = child.lock().unwrap().wait().map(|s| s.success()).unwrap_or(false);
+        // it failed without an error of its own: it never got as far as the track
+        if let Some(last) = crash.filter(|l| !ok && !l.is_empty()) {
+            self.with(id, |i| {
+                if i.status != "cancelled" {
+                    i.error = format!("yt-dlp is broken on this computer: reinstall it, then try again. ({last})");
+                }
+            });
+        }
         !ok && retry
     }
 
@@ -503,5 +517,31 @@ mod tests {
         assert_eq!(skip_reason("ERROR: [soundcloud] 1: This video is DRM protected"), Some("DRM-protected"));
         assert_eq!(skip_reason("ERROR: [soundcloud] 1: Requested format is not available"), Some("Go+ only"));
         assert_eq!(skip_reason("ERROR: timed out"), None);
+    }
+
+    // a yt-dlp that can't even start, as when an upgrade takes a module it needs
+    #[cfg(unix)]
+    #[test]
+    fn broken_yt_dlp_says_so() {
+        use std::os::unix::fs::PermissionsExt;
+        let run = |script: &str| {
+            let fake = std::env::temp_dir().join(format!("fake-yt-dlp-{}-{}", std::process::id(), script.len()));
+            std::fs::write(&fake, format!("#!/bin/sh\n{script}\n")).unwrap();
+            std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let d = Downloads(Arc::new(Mutex::new(State::default())));
+            d.0.lock().unwrap().items.push(Item {
+                id: 1, url: String::new(), title: String::new(), status: "downloading", is_set: false, speed: None, eta: None,
+                tracks: vec![Track { id: "5".into(), status: "waiting", ..Default::default() }], error: String::new(), token: None, child: None,
+            });
+            d.pass(1, &fake, &[], None);
+            let _ = std::fs::remove_file(&fake);
+            let st = d.0.lock().unwrap();
+            (st.items[0].error.clone(), st.items[0].tracks[0].reason.clone())
+        };
+        let (error, _) = run("echo 'Traceback (most recent call last):' >&2; echo \"AttributeError: module 'cffi' has no attribute 'FFI'\" >&2; exit 1");
+        assert!(error.contains("yt-dlp is broken") && error.contains("module 'cffi' has no attribute 'FFI'"), "{error}");
+        // its own errors are still told per track
+        assert_eq!(run("echo 'ERROR: [soundcloud] 5: This video is DRM protected' >&2; exit 1"), (String::new(), "DRM-protected".into()));
+        assert_eq!(run("echo 'WARNING: old version' >&2; exit 1"), (String::new(), String::new()));
     }
 }
